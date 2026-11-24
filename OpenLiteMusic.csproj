@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>OpenLiteMusic</AssemblyName>
+    <RootNamespace>OpenLiteMusic</RootNamespace>
+    <Product>OpenLite Music</Product>
+    <AssemblyTitle>OpenLite Music</AssemblyTitle>
+    <Company>OpenLite Music</Company>
+    <Authors>OpenLite Music contributors</Authors>
+    <Copyright>Copyright (c) 2026 OpenLite Music contributors</Copyright>
+    <Description>A lightweight desktop client for YouTube Music on Windows.</Description>
+    <Version>0.1.0</Version>
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="assets\app.ico" LogicalName="OpenLiteMusic.app.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,27 @@
+# Build output
+bin/
+obj/
+publish/
+*.zip
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Benchmark tools and results (kept locally, not part of the repository)
+tools/
+bench-*.csv
+timing-*.csv
+overnight-*.log
+battery-report-*.md
+
+# Leftovers
+*.old
+*.bak
+
+# OS
+Thumbs.db
+desktop.ini
