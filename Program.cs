@@ -188,6 +188,9 @@ namespace OpenLiteMusic
             LoadWindowState();
 
             web.DefaultBackgroundColor = Bg; // avoid white flash
+            // While resizing, the host control shows before the page catches up: keep it dark
+            // too (default is the light system color).
+            web.BackColor = Bg;
             Controls.Add(web);
             BuildNavBar();
             Controls.Add(titleBar); // added after the WebView so it docks first (top), web fills the rest
