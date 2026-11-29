@@ -108,6 +108,10 @@ namespace OpenLiteMusic
                     ["Next"] = "Next",
                     ["Previous"] = "Previous",
                     ["Exit"] = "Exit",
+                    ["Back"] = "Back",
+                    ["Reload"] = "Reload",
+                    ["CopyLink"] = "Copy link",
+                    ["LinkCopied"] = "Link copied",
                     ["RuntimeMissing"] =
                         "OpenLite Music needs the Microsoft Edge WebView2 Runtime, which was not found on this PC.\n\n" +
                         "Open the download page now?",
@@ -121,6 +125,10 @@ namespace OpenLiteMusic
                     ["Next"] = "Próxima",
                     ["Previous"] = "Anterior",
                     ["Exit"] = "Sair",
+                    ["Back"] = "Voltar",
+                    ["Reload"] = "Recarregar",
+                    ["CopyLink"] = "Copiar link",
+                    ["LinkCopied"] = "Link copiado",
                     ["RuntimeMissing"] =
                         "O OpenLite Music precisa do Microsoft Edge WebView2 Runtime, que não foi encontrado neste PC.\n\n" +
                         "Abrir a página de download agora?",
@@ -154,6 +162,9 @@ namespace OpenLiteMusic
 
         readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
         readonly NotifyIcon tray = new NotifyIcon();
+        readonly TitleBar titleBar = new TitleBar { BackColor = Bg, Text = Program.AppName };
+        readonly ToolTip tips = new ToolTip();
+        NavButton backButton, reloadButton, copyButton;
         readonly string dataDir = DataDir();
         string StateFile => Path.Combine(dataDir, "window.txt");
         FormWindowState lastVisibleState = FormWindowState.Normal;
@@ -178,6 +189,10 @@ namespace OpenLiteMusic
 
             web.DefaultBackgroundColor = Bg; // avoid white flash
             Controls.Add(web);
+            BuildNavBar();
+            Controls.Add(titleBar); // added after the WebView so it docks first (top), web fills the rest
+            Activated += (s, e) => titleBar.Active = true;
+            Deactivate += (s, e) => titleBar.Active = false;
 
             var menu = new ContextMenuStrip
             {
@@ -212,10 +227,62 @@ namespace OpenLiteMusic
             Resize += (s, e) =>
             {
                 if (WindowState != FormWindowState.Minimized) lastVisibleState = WindowState;
+                titleBar.Maximized = WindowState == FormWindowState.Maximized;
                 UpdateMemoryTarget();
             };
 
             ListenForActivation();
+        }
+
+        // Navigation in the title bar: back, reload and copy link (the URL itself is never shown or editable).
+        void BuildNavBar()
+        {
+            backButton = new NavButton("") { Enabled = false };
+            reloadButton = new NavButton("") { Enabled = false };
+            copyButton = new NavButton("") { Enabled = false };
+            tips.SetToolTip(backButton, Strings.Get("Back"));
+            tips.SetToolTip(reloadButton, Strings.Get("Reload"));
+            tips.SetToolTip(copyButton, Strings.Get("CopyLink"));
+
+            backButton.Click += (s, e) => { var c = web.CoreWebView2; if (c != null && c.CanGoBack) c.GoBack(); };
+            reloadButton.Click += (s, e) => web.CoreWebView2?.Reload();
+            copyButton.Click += (s, e) => CopyLink();
+
+            // Layout: [icon] [back] [reload] title ........ [copy link] | [min] [max] [close]
+            titleBar.AppIcon = new Icon(Icon, 16, 16).ToBitmap();
+            int x = titleBar.IconBounds.Right + 8;
+            foreach (var b in new[] { backButton, reloadButton })
+            {
+                b.Location = new Point(x, (titleBar.Height - b.Height) / 2);
+                titleBar.Controls.Add(b);
+                x += b.Width;
+            }
+            titleBar.TitleX = x + 10;
+            titleBar.RightAction = copyButton;
+        }
+
+        readonly System.Windows.Forms.Timer copiedTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+
+        void CopyLink()
+        {
+            string url = web.CoreWebView2?.Source;
+            if (string.IsNullOrEmpty(url)) return;
+            try { Clipboard.SetText(url); }
+            catch { return; } // clipboard busy
+            // Brief confirmation: check mark instead of the link icon.
+            copyButton.Glyph = "";
+            tips.SetToolTip(copyButton, Strings.Get("LinkCopied"));
+            copiedTimer.Stop();
+            copiedTimer.Tick -= ResetCopyButton;
+            copiedTimer.Tick += ResetCopyButton;
+            copiedTimer.Start();
+        }
+
+        void ResetCopyButton(object sender, EventArgs e)
+        {
+            copiedTimer.Stop();
+            copyButton.Glyph = "";
+            tips.SetToolTip(copyButton, Strings.Get("CopyLink"));
         }
 
         // A second launch of the app signals this event: bring the existing window forward.
@@ -265,6 +332,139 @@ namespace OpenLiteMusic
         {
             base.OnHandleCreated(e);
             ApplyTitleBar(Bg);
+            // Recalculate the frame so WM_NCCALCSIZE below removes the system caption.
+            SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+
+        // ---------- custom title bar ----------
+        // The system caption is removed (the frame stays, so snapping, resizing, shadows and
+        // animations keep working) and TitleBar is drawn in its place. Hit testing tells Windows
+        // where the caption, the top resize edge and the min/max/close buttons are, so dragging,
+        // double-click to maximize, the system menu and Win11 snap layouts work as usual.
+
+        const int WM_NCCALCSIZE = 0x0083, WM_NCHITTEST = 0x0084, WM_NCMOUSEMOVE = 0x00A0,
+            WM_NCLBUTTONDOWN = 0x00A1, WM_NCLBUTTONUP = 0x00A2, WM_NCLBUTTONDBLCLK = 0x00A3,
+            WM_NCMOUSELEAVE = 0x02A2;
+        const int HTCLIENT = 1, HTCAPTION = 2, HTSYSMENU = 3, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
+        const int SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20;
+        const int SM_CYFRAME = 33, SM_CXPADDEDBORDER = 92;
+        const int TopResizeBorder = 5;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct TRACKMOUSEEVENT { public int cbSize, dwFlags; public IntPtr hwndTrack; public int dwHoverTime; }
+
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, int flags);
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT tme);
+
+        int pressedButton; // caption button (HT code) under a left-button press, 0 if none
+
+        protected override void WndProc(ref Message m)
+        {
+            switch (m.Msg)
+            {
+                case WM_NCCALCSIZE when m.WParam != IntPtr.Zero:
+                {
+                    // Let Windows compute the normal frame, then give the caption area to the client.
+                    var r = Marshal.PtrToStructure<RECT>(m.LParam);
+                    int top = r.Top;
+                    base.WndProc(ref m);
+                    r = Marshal.PtrToStructure<RECT>(m.LParam);
+                    // A maximized window hangs over the screen edge by the frame thickness.
+                    r.Top = top + (IsZoomed(Handle) ? GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) : 0);
+                    Marshal.StructureToPtr(r, m.LParam, false);
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+
+                case WM_NCHITTEST:
+                    base.WndProc(ref m); // side and bottom borders
+                    if ((int)m.Result == HTCLIENT)
+                    {
+                        long lp = m.LParam.ToInt64();
+                        var pt = PointToClient(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                        m.Result = (IntPtr)HitTest(pt);
+                    }
+                    return;
+
+                case WM_NCMOUSEMOVE:
+                {
+                    int hit = (int)m.WParam;
+                    titleBar.SetCaptionState(hit, pressedButton);
+                    var tme = new TRACKMOUSEEVENT
+                    {
+                        cbSize = Marshal.SizeOf(typeof(TRACKMOUSEEVENT)),
+                        dwFlags = 0x2 | 0x10, // TME_LEAVE | TME_NONCLIENT
+                        hwndTrack = Handle,
+                    };
+                    TrackMouseEvent(ref tme);
+                    if (TitleBar.IsCaptionButton(hit)) { m.Result = IntPtr.Zero; return; }
+                    break;
+                }
+
+                case WM_NCMOUSELEAVE:
+                    pressedButton = 0;
+                    titleBar.SetCaptionState(0, 0);
+                    break;
+
+                case WM_NCLBUTTONDOWN:
+                case WM_NCLBUTTONDBLCLK:
+                    if (TitleBar.IsCaptionButton((int)m.WParam))
+                    {
+                        // Handled here: the default handler would draw the old-style buttons.
+                        pressedButton = (int)m.WParam;
+                        titleBar.SetCaptionState(pressedButton, pressedButton);
+                        m.Result = IntPtr.Zero;
+                        return;
+                    }
+                    break;
+
+                case WM_NCLBUTTONUP:
+                {
+                    int hit = (int)m.WParam, pressed = pressedButton;
+                    pressedButton = 0;
+                    titleBar.SetCaptionState(hit, 0);
+                    if (TitleBar.IsCaptionButton(hit))
+                    {
+                        if (hit == pressed) CaptionButtonClicked(hit);
+                        m.Result = IntPtr.Zero;
+                        return;
+                    }
+                    break;
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        int HitTest(Point p)
+        {
+            if (p.Y >= titleBar.Height) return HTCLIENT;
+            if (WindowState != FormWindowState.Maximized && p.Y < TopResizeBorder)
+            {
+                if (p.X < TopResizeBorder * 3) return HTTOPLEFT;
+                if (p.X >= ClientSize.Width - TopResizeBorder * 3) return HTTOPRIGHT;
+                return HTTOP;
+            }
+            if (titleBar.IconBounds.Contains(p)) return HTSYSMENU; // click: window menu, double-click: close
+            int button = titleBar.CaptionButtonAt(p);
+            return button != 0 ? button : HTCAPTION;
+        }
+
+        void CaptionButtonClicked(int hit)
+        {
+            switch (hit)
+            {
+                case TitleBar.HTMINBUTTON: WindowState = FormWindowState.Minimized; break;
+                case TitleBar.HTMAXBUTTON:
+                    WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+                    break;
+                case TitleBar.HTCLOSE: Close(); break;
+            }
         }
 
         // Dark title bar using the site color (Win11) or plain dark mode (Win10).
@@ -279,6 +479,7 @@ namespace OpenLiteMusic
             DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref colorref, 4);
             int white = 0x00FFFFFF;
             DwmSetWindowAttribute(Handle, DWMWA_TEXT_COLOR, ref white, 4);
+            titleBar.BackColor = c;
         }
 
         static string DataDir()
@@ -328,6 +529,10 @@ namespace OpenLiteMusic
             core.Settings.IsPasswordAutosaveEnabled = false;
 
             core.ProcessFailed += OnProcessFailed;
+
+            reloadButton.Enabled = true;
+            copyButton.Enabled = true;
+            core.HistoryChanged += (s, e) => backButton.Enabled = core.CanGoBack;
 
             // Top-level navigations: stay on YouTube/Google over HTTPS, everything else
             // opens in the default browser. (Frames and subresources are not affected.)
@@ -502,6 +707,191 @@ namespace OpenLiteMusic
         }
     }
 
+    // Title bar: app title plus min/max/close. Mouse input over it goes to the form
+    // (HTTRANSPARENT), which reports caption / button areas to Windows.
+    sealed class TitleBar : Control
+    {
+        public const int HTMINBUTTON = 8, HTMAXBUTTON = 9, HTCLOSE = 20;
+        readonly NavButton min, max, close;
+        bool active = true;
+
+        public TitleBar()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            // Buttons first: setting Dock/Height below already runs OnLayout.
+            min = new NavButton("\uE921") { HitCode = HTMINBUTTON, Width = 46 };
+            max = new NavButton("\uE922") { HitCode = HTMAXBUTTON, Width = 46 };
+            close = new NavButton("\uE8BB") { HitCode = HTCLOSE, Width = 46 };
+            Controls.AddRange(new Control[] { min, max, close });
+            Dock = DockStyle.Top;
+            Height = 34;
+        }
+
+        public int TitleX { get; set; } = 12;
+
+        // App icon at the left, like any Windows title bar.
+        public Image AppIcon { get; set; }
+        public Rectangle IconBounds => new Rectangle(12, (Height - 16) / 2, 16, 16);
+
+        // A button kept at the right, just before minimize (copy link).
+        Control rightAction;
+        public Control RightAction
+        {
+            get => rightAction;
+            set { rightAction = value; Controls.Add(value); PerformLayout(); }
+        }
+
+        public bool Active
+        {
+            get => active;
+            set { if (active == value) return; active = value; Invalidate(true); }
+        }
+
+        public bool Maximized { set => max.Glyph = value ? "\uE923" : "\uE922"; }
+
+        public static bool IsCaptionButton(int hit) => hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
+
+        // p in form client coordinates (the bar sits at 0,0).
+        public int CaptionButtonAt(Point p)
+        {
+            foreach (var b in new[] { min, max, close })
+                if (b.Bounds.Contains(p)) return b.HitCode;
+            return 0;
+        }
+
+        public void SetCaptionState(int hot, int pressed)
+        {
+            foreach (var b in new[] { min, max, close })
+            {
+                b.Hot = b.HitCode == hot;
+                b.Pressed = b.HitCode == pressed && hot == pressed;
+            }
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            int x = Width;
+            foreach (var b in new[] { close, max, min })
+            {
+                x -= b.Width;
+                b.SetBounds(x, 0, b.Width, Height);
+            }
+            if (rightAction != null)
+                rightAction.Location = new Point(x - 8 - rightAction.Width, (Height - rightAction.Height) / 2);
+        }
+
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            if (AppIcon != null)
+            {
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                e.Graphics.DrawImage(AppIcon, IconBounds);
+            }
+            int right = rightAction != null ? rightAction.Left : min.Left;
+            var area = new Rectangle(TitleX, 0, Math.Max(0, right - TitleX - 8), Height);
+            using (var font = new Font("Segoe UI", 9f))
+                TextRenderer.DrawText(e.Graphics, Text, font, area, active ? DarkMenuRenderer.Fore : NavButton.Inactive,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0084) { m.Result = (IntPtr)(-1); return; } // WM_NCHITTEST -> HTTRANSPARENT
+            base.WndProc(ref m);
+        }
+    }
+
+    // Flat icon button for the title bar (glyph from the Windows symbol font, hover highlight).
+    // With a HitCode it is a min/max/close button: the form drives its state, input passes through.
+    sealed class NavButton : Control
+    {
+        public static readonly Color Inactive = Color.FromArgb(150, 150, 150);
+        static readonly Color CloseRed = Color.FromArgb(196, 43, 28);
+        string glyph;
+        bool hover, down;
+
+        public int HitCode { get; set; }
+
+        public bool Hot
+        {
+            get => hover;
+            set { if (hover == value) return; hover = value; Invalidate(); }
+        }
+
+        public bool Pressed
+        {
+            get => down;
+            set { if (down == value) return; down = value; Invalidate(); }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (HitCode != 0 && m.Msg == 0x0084) { m.Result = (IntPtr)(-1); return; } // HTTRANSPARENT
+            base.WndProc(ref m);
+        }
+
+        public NavButton(string glyph)
+        {
+            this.glyph = glyph;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            Size = new Size(36, 28);
+        }
+
+        public string Glyph
+        {
+            get => glyph;
+            set { glyph = value; Invalidate(); }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { down = true; Invalidate(); } base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { hover = down = false; Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            bool lit = Enabled && (hover || down);
+            bool active = !(Parent is TitleBar tb) || tb.Active;
+            Color fore = !Enabled ? Color.FromArgb(100, 100, 100) : (active || lit) ? DarkMenuRenderer.Fore : Inactive;
+            if (lit && HitCode == TitleBar.HTCLOSE)
+            {
+                using (var brush = new SolidBrush(down ? Color.FromArgb(200, CloseRed) : CloseRed))
+                    g.FillRectangle(brush, ClientRectangle);
+                fore = Color.White;
+            }
+            else if (lit && HitCode != 0)
+            {
+                using (var brush = new SolidBrush(Color.FromArgb(down ? 30 : 20, 255, 255, 255)))
+                    g.FillRectangle(brush, ClientRectangle);
+            }
+            else if (lit)
+            {
+                using (var path = DarkMenuRenderer.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 4))
+                using (var brush = new SolidBrush(Color.FromArgb(down ? 45 : 28, 255, 255, 255)))
+                    g.FillPath(brush, path);
+            }
+            using (var font = new Font(DarkMenuRenderer.IconFont, HitCode != 0 ? 10f : 14f, GraphicsUnit.Pixel))
+            using (var brush = new SolidBrush(fore))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            {
+                g.TextRenderingHint = TextRenderingHint.AntiAlias;
+                g.DrawString(glyph, font, brush, new RectangleF(0, 0, Width, Height), sf);
+            }
+        }
+    }
+
     // Dark tray menu in the Windows 11 style.
     sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
@@ -535,7 +925,7 @@ namespace OpenLiteMusic
                 e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
         }
 
-        static GraphicsPath RoundRect(Rectangle r, int radius)
+        internal static GraphicsPath RoundRect(Rectangle r, int radius)
         {
             int d = radius * 2;
             var p = new GraphicsPath();
@@ -548,7 +938,7 @@ namespace OpenLiteMusic
         }
 
         // Icon from Windows' symbol font (Fluent on Win11, MDL2 on Win10).
-        static readonly string IconFont =
+        internal static readonly string IconFont =
             FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
 
         public static Bitmap Glyph(string ch)
