@@ -12,7 +12,7 @@
     <Authors>OpenLite Music contributors</Authors>
     <Copyright>Copyright (c) 2026 OpenLite Music contributors</Copyright>
     <Description>A lightweight desktop client for YouTube Music on Windows.</Description>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <ApplicationIcon>assets\app.ico</ApplicationIcon>
     <Prefer32Bit>false</Prefer32Bit>
     <Nullable>disable</Nullable>
