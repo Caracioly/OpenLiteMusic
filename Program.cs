@@ -156,7 +156,9 @@ namespace OpenLiteMusic
         // --disable-gpu saved a little more memory but used ~15x more CPU playing music videos
         // (software video decoding), so it was not adopted.
         // Turning off background throttling was tested too: ~28% more CPU while minimized, no gain.
-        static readonly string[] DefaultChromiumArgs = { "--in-process-gpu", "--js-flags=--optimize-for-size" };
+        // --in-process-gpu was dropped: with the GPU inside the browser process the page went
+        // white for most frames while resizing the window (31 of 60 frames in a drag test, 0 without it).
+        static readonly string[] DefaultChromiumArgs = { "--js-flags=--optimize-for-size" };
 
         static readonly Color Bg = Color.FromArgb(3, 3, 3);
 
