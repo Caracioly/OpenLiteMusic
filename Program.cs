@@ -369,10 +369,52 @@ namespace OpenLiteMusic
 
         int pressedButton; // caption button (HT code) under a left-button press, 0 if none
 
+        const int WM_WINDOWPOSCHANGING = 0x0046, WM_WINDOWPOSCHANGED = 0x0047;
+        Size restoreGuard = Size.Empty; // size to keep while WinForms handles a restore
+        bool wasNormal = true;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy, flags; }
+
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+
         protected override void WndProc(ref Message m)
         {
             switch (m.Msg)
             {
+                case WM_WINDOWPOSCHANGING when restoreGuard != Size.Empty:
+                {
+                    // WinForms re-applies its saved restore size during a restore, converting it
+                    // with the standard caption, which this window does not have (+31 px each time).
+                    // Keep the size Windows itself restored.
+                    var wp = Marshal.PtrToStructure<WINDOWPOS>(m.LParam);
+                    if ((wp.flags & SWP_NOSIZE) == 0 && (wp.cx != restoreGuard.Width || wp.cy != restoreGuard.Height))
+                    {
+                        wp.cx = restoreGuard.Width;
+                        wp.cy = restoreGuard.Height;
+                        Marshal.StructureToPtr(wp, m.LParam, false);
+                    }
+                    break;
+                }
+
+                case WM_WINDOWPOSCHANGED:
+                {
+                    bool normal = !IsIconic(Handle) && !IsZoomed(Handle);
+                    if (normal && !wasNormal)
+                    {
+                        // Minimized/maximized -> normal: Windows already placed it correctly.
+                        GetWindowRect(Handle, out RECT w);
+                        restoreGuard = new Size(w.Right - w.Left, w.Bottom - w.Top);
+                        wasNormal = true;
+                        try { base.WndProc(ref m); }
+                        finally { restoreGuard = Size.Empty; }
+                        return;
+                    }
+                    wasNormal = normal;
+                    break;
+                }
+
                 case WM_NCCALCSIZE when m.WParam != IntPtr.Zero:
                 {
                     // Let Windows compute the normal frame, then give the caption area to the client.
@@ -691,12 +733,27 @@ namespace OpenLiteMusic
                 if (r.Width < 400 || r.Height < 300) return;
                 // skip if the window would be off every screen (e.g. monitor unplugged)
                 if (!Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(r))) return;
+                r = FitToWorkingArea(r);
 
                 StartPosition = FormStartPosition.Manual;
                 Bounds = r;
                 if (p.Length > 4 && p[4] == "1") WindowState = FormWindowState.Maximized;
             }
             catch { }
+        }
+
+        // Keep a restored window inside its monitor's working area (not under the taskbar).
+        // The invisible resize borders (left, right, bottom) may hang outside it.
+        static Rectangle FitToWorkingArea(Rectangle r)
+        {
+            Rectangle wa = Screen.FromRectangle(r).WorkingArea;
+            int border = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+            var area = Rectangle.FromLTRB(wa.Left - border, wa.Top, wa.Right + border, wa.Bottom + border);
+            r.Width = Math.Min(r.Width, area.Width);
+            r.Height = Math.Min(r.Height, area.Height);
+            r.X = Math.Max(area.Left, Math.Min(r.X, area.Right - r.Width));
+            r.Y = Math.Max(area.Top, Math.Min(r.Y, area.Bottom - r.Height));
+            return r;
         }
 
         void RestoreWindow()
